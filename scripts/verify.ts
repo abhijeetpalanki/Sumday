@@ -22,8 +22,28 @@ import {
 } from '../src/engine/puzzle';
 import { dailySet, endlessPuzzle, dayKey, puzzleNumber, daysBetween } from '../src/engine/daily';
 import { makeRng } from '../src/engine/rng';
+import {
+  bankAfterHint,
+  bankAfterSkip,
+  bankAfterSolve,
+  MAX_HINTS,
+  nextRank,
+  rankedUp,
+  rankFor,
+  startBank,
+  type HintBank,
+} from '../src/engine/ranks';
 import { buildShareCard, buildShareText, slotEmoji, slotKind, SQUARE_COLORS } from '../src/share';
-import type { SlotResult } from '../src/state/storage';
+import { planReminders, REMINDER_DAYS_AHEAD, formatHour } from '../src/reminderPlan';
+import {
+  daysToShield,
+  effectiveStreak,
+  recordDaily,
+  shieldNewsToday,
+  shieldPending,
+  SHIELD_EVERY,
+} from '../src/state/streak';
+import type { SlotResult, Stats } from '../src/state/storage';
 
 declare const process: { exit(code: number): never };
 
@@ -279,7 +299,35 @@ console.log('\nSumday engine verification\n' + '='.repeat(46));
   console.log(`endless speed ........................... ok (${perEndless.toFixed(1)}ms per puzzle)`);
 }
 
-/* Report ----------------------------------------------------------------- */
+/* Endless ranks and hint bank ------------------------------------------ */
+{
+  check('no rank below 5', rankFor(4) === null);
+  check('bronze at 5', rankFor(5)?.name === 'Bronze');
+  check('gold at 19', rankFor(19)?.name === 'Gold');
+  check('diamond at 30+', rankFor(44)?.name === 'Diamond');
+  check('next from 12 is gold in 3', nextRank(12)?.rank.name === 'Gold' && nextRank(12)?.needed === 3);
+  check('no next at diamond', nextRank(30) === null);
+  check('rank up 4 -> 5', rankedUp(4, 5));
+  check('rank up 9 -> 16 (skips silver)', rankedUp(9, 16));
+  check('no rank up inside same rank', !rankedUp(11, 14));
+  check('no rank up on worse run', !rankedUp(20, 6));
+
+  let b: HintBank = startBank;
+  for (let i = 0; i < 4; i++) b = bankAfterSolve(b).bank;
+  check('4 solves no hint yet', b.hints === 3 && b.inRow === 4);
+  const fifth = bankAfterSolve(b);
+  check('5th solve earns a hint', fifth.earned && fifth.bank.hints === 4 && fifth.bank.inRow === 0);
+  check('skip breaks the row', bankAfterSkip(b).inRow === 0 && bankAfterSkip(b).hints === 3);
+  let full: HintBank = { hints: MAX_HINTS, inRow: 4 };
+  const atCap = bankAfterSolve(full);
+  check('full bank does not grow', !atCap.earned && atCap.bank.hints === MAX_HINTS && atCap.bank.inRow === 0);
+  full = { hints: 1, inRow: 0 };
+  check('spend last hint', bankAfterHint(full)?.hints === 0);
+  check('empty bank refuses', bankAfterHint({ hints: 0, inRow: 2 }) === null);
+
+  console.log('endless ranks and hint bank ............. ok');
+}
+
 /* High-contrast share grid --------------------------------------------- */
 {
   const par: SlotResult = { status: 'solved', ops: 2, par: 2, ms: 1, hints: 0 };
@@ -294,6 +342,108 @@ console.log('\nSumday engine verification\n' + '='.repeat(46));
   console.log('high-contrast share grid ................ ok');
 }
 
+/* Daily reminder plan -------------------------------------------------- */
+{
+  const morning = new Date(2026, 11, 3, 9, 30);
+  const late = new Date(2026, 11, 3, 21, 0);
+
+  const a = planReminders({ hour: 20, playedToday: false, streak: 5, now: morning });
+  check('plans a week of reminders', a.length === REMINDER_DAYS_AHEAD, String(a.length));
+  check('first reminder is today at 8 PM', a[0].at.getDate() === 3 && a[0].at.getHours() === 20);
+  check('first reminder names the streak', a[0].title.includes('5-day streak'));
+  check('later reminders stay generic', a.slice(1).every((r) => !r.title.includes('streak')));
+
+  const b = planReminders({ hour: 20, playedToday: true, streak: 5, now: morning });
+  check('played today skips today', b.length === REMINDER_DAYS_AHEAD - 1 && b[0].at.getDate() === 4);
+  check('tomorrow reminder keeps the live streak', b[0].title.includes('5-day streak'));
+
+  const c = planReminders({ hour: 20, playedToday: false, streak: 5, now: late });
+  check('past hour skips today', c[0].at.getDate() === 4);
+  check('streak lapsed by tomorrow if today unplayed', !c[0].title.includes('streak'));
+
+  const d = planReminders({ hour: 8, playedToday: false, streak: 0, now: morning });
+  check('no streak, generic copy', d.every((r) => r.title === 'Today’s Sumday is ready'));
+
+  const e = planReminders({ hour: 20, playedToday: true, streak: 2, now: new Date(2026, 11, 31, 10) });
+  check('reminders cross the year boundary', e[0].at.getFullYear() === 2027 && e[0].at.getMonth() === 0);
+  check('hours format', formatHour(8) === '8 AM' && formatHour(12) === '12 PM' && formatHour(20) === '8 PM');
+
+  console.log('daily reminder plan ..................... ok');
+}
+
+/* Streaks and streak shields ------------------------------------------ */
+{
+  const blank: Stats = {
+    version: 1,
+    lastPlayedKey: null,
+    currentStreak: 0,
+    maxStreak: 0,
+    played: 0,
+    perfect: 0,
+    totalSolved: 0,
+    distribution: [0, 0, 0, 0, 0, 0],
+    endlessBest: 0,
+    endlessGames: 0,
+    totalHints: 0,
+    seenIntro: true,
+    shields: 0,
+    shieldsUsed: 0,
+    shieldEarnedKey: null,
+    shieldSavedKey: null,
+  };
+  const win: SlotResult = { status: 'solved', ops: 2, par: 2, ms: 1000, hints: 0 };
+  const run = [win, win, win, win, win];
+  const key = (day: number) => dayKey(new Date(2026, 11, day));
+
+  // Play Dec 1..7: a 7-day streak earns one shield.
+  let s = blank;
+  for (let d = 1; d <= SHIELD_EVERY; d++) s = recordDaily(s, key(d), run);
+  check('7 days builds a 7 streak', s.currentStreak === 7, String(s.currentStreak));
+  check('7-day streak earns a shield', s.shields === 1 && s.shieldEarnedKey === key(7));
+
+  // Replaying the same day changes nothing.
+  check('same-day replay is a no-op', recordDaily(s, key(7), run) === s);
+
+  // Miss Dec 8. On Dec 9 the streak is still shown and the shield is pending.
+  check('shield holds streak across one missed day', effectiveStreak(s, key(9)) === 7);
+  check('shield is pending after one missed day', shieldPending(s, key(9)));
+  const saved = recordDaily(s, key(9), run);
+  check('shield carries streak on', saved.currentStreak === 8, String(saved.currentStreak));
+  check('shield is spent', saved.shields === 0 && saved.shieldsUsed === 1);
+  check('saved day is recorded', saved.shieldSavedKey === key(8), String(saved.shieldSavedKey));
+  check('results shows the save today', shieldNewsToday(saved, key(9)).saved);
+  check('save is not shown tomorrow', !shieldNewsToday(recordDaily(saved, key(10), run), key(10)).saved);
+  check('earned shows on day 7', shieldNewsToday(s, key(7)).earned);
+  check('6 days to next shield after spending at 8', daysToShield(saved, key(9)) === 6, String(daysToShield(saved, key(9))));
+  check('0 days to shield when one is banked', daysToShield(s, key(7)) === 0);
+
+  // Without a shield, one missed day resets.
+  check('no shield, missed day shows 0', effectiveStreak(saved, key(11)) === 0);
+  check('no shield, missed day resets', recordDaily(saved, key(11), run).currentStreak === 1);
+
+  // Two missed days end the streak even with a shield.
+  check('two missed days end streak', effectiveStreak(s, key(10)) === 0);
+  check('two missed days reset on play', recordDaily(s, key(10), run).currentStreak === 1);
+  check('two missed days keep the shield', recordDaily(s, key(10), run).shields === 1);
+
+  // Never hold more than one shield.
+  let t = blank;
+  for (let d = 1; d <= 14; d++) t = recordDaily(t, key(d), run);
+  check('shields cap at one', t.shields === 1, String(t.shields));
+
+  // A shield spent on day 14 is re-earned the same day.
+  let u = blank;
+  for (let d = 1; d <= 7; d++) u = recordDaily(u, key(d), run);
+  for (let d = 8; d <= 12; d++) u = recordDaily(u, key(d), run); // streak 12, shield banked
+  u = recordDaily(u, key(14), run); // missed 13, streak 13
+  check('spend then streak 13', u.currentStreak === 13 && u.shields === 0);
+  u = recordDaily(u, key(15), run);
+  check('re-earn at 14', u.currentStreak === 14 && u.shields === 1);
+
+  console.log('streaks and shields ..................... ok');
+}
+
+/* Share image ---------------------------------------------------------- */
 {
   console.log('\nShare image');
   const par: SlotResult = { status: 'solved', ops: 2, par: 2, ms: 1, hints: 0 };
@@ -331,6 +481,7 @@ console.log('\nSumday engine verification\n' + '='.repeat(46));
 }
 
 console.log('='.repeat(46));
+
 if (failures === 0) {
   console.log('ALL CHECKS PASSED\n');
 } else {
