@@ -22,6 +22,8 @@ export interface Settings {
   calmMotion: boolean;
   /** Vibration feedback on taps, merges and mistakes. */
   haptics: boolean;
+  /** Orange and blue result colours instead of green and yellow, for colour-blind players. */
+  highContrast: boolean;
   /** One local notification a day while today's daily is unplayed. Off until the player opts in. */
   reminder: boolean;
   /** Hour of the day for the reminder, one of REMINDER_HOURS. */
@@ -33,6 +35,7 @@ export const defaultSettings: Settings = {
   showTimer: true,
   calmMotion: false,
   haptics: true,
+  highContrast: false,
   reminder: false,
   reminderHour: DEFAULT_REMINDER_HOUR,
 };
@@ -49,6 +52,8 @@ export async function loadSettings(): Promise<Settings> {
       showTimer: typeof parsed.showTimer === 'boolean' ? parsed.showTimer : defaultSettings.showTimer,
       calmMotion: typeof parsed.calmMotion === 'boolean' ? parsed.calmMotion : defaultSettings.calmMotion,
       haptics: typeof parsed.haptics === 'boolean' ? parsed.haptics : defaultSettings.haptics,
+      highContrast:
+        typeof parsed.highContrast === 'boolean' ? parsed.highContrast : defaultSettings.highContrast,
       reminder: typeof parsed.reminder === 'boolean' ? parsed.reminder : defaultSettings.reminder,
       reminderHour: (REMINDER_HOURS as readonly number[]).includes(parsed.reminderHour ?? -1)
         ? (parsed.reminderHour as number)
