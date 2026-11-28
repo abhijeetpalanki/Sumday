@@ -25,14 +25,24 @@ Notifications.setNotificationHandler({
   }),
 });
 
-async function ensureChannel(): Promise<void> {
-  if (Platform.OS !== 'android') return;
-  // Android 13 only shows the permission prompt once a channel exists.
-  await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
-    name: 'Daily reminder',
-    description: 'One reminder a day when today’s puzzles are still waiting.',
-    importance: Notifications.AndroidImportance.DEFAULT,
-  });
+/**
+ * Creates the Android channel. Returns false instead of throwing when the
+ * channel can't be made (Expo Go has no channel provider), so permission and
+ * scheduling still go ahead on the default channel.
+ */
+async function ensureChannel(): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  try {
+    // Android 13 only shows the permission prompt once a channel exists.
+    await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
+      name: 'Daily reminder',
+      description: 'One reminder a day when today’s puzzles are still waiting.',
+      importance: Notifications.AndroidImportance.DEFAULT,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Ask for notification permission, only ever in response to the player turning reminders on. */
@@ -66,7 +76,7 @@ export async function syncReminders(opts: {
     if (!opts.enabled) return;
     const perm = await Notifications.getPermissionsAsync();
     if (!perm.granted) return;
-    await ensureChannel();
+    const channel = await ensureChannel();
 
     const plan = planReminders({ ...opts, now: new Date() });
     for (const r of plan) {
@@ -75,7 +85,7 @@ export async function syncReminders(opts: {
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
           date: r.at,
-          channelId: CHANNEL_ID,
+          ...(channel ? { channelId: CHANNEL_ID } : {}),
         },
       });
     }
