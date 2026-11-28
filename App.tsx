@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, AppState, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -53,6 +53,17 @@ export default function App() {
 
   const puzzles = useMemo(() => dailySet(today), [today]);
   const number = useMemo(() => puzzleNumberFor(), [today]);
+
+  // Android's back button: menu screens return Home instead of closing the app.
+  // Puzzle screens keep their own exits, which save progress first.
+  useEffect(() => {
+    if (screen !== 'stats' && screen !== 'settings' && screen !== 'results') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setScreen('home');
+      return true;
+    });
+    return () => sub.remove();
+  }, [screen]);
 
   /* Initial load ------------------------------------------------------- */
   useEffect(() => {
