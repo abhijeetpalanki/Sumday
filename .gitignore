@@ -10,6 +10,8 @@ web-build/
 
 # Secrets — never commit these.
 play-service-account.json
+*-service-account*.json
+sumday-play-*.json
 *.jks
 *.keystore
 *.p8
