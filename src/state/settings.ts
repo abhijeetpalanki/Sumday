@@ -7,6 +7,8 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { DEFAULT_REMINDER_HOUR, REMINDER_HOURS } from '../reminderPlan';
+
 const SETTINGS_KEY = 'sumday.settings.v1';
 
 export interface Settings {
@@ -22,6 +24,10 @@ export interface Settings {
   haptics: boolean;
   /** Orange and blue result colours instead of green and yellow, for colour-blind players. */
   highContrast: boolean;
+  /** One local notification a day while today's daily is unplayed. Off until the player opts in. */
+  reminder: boolean;
+  /** Hour of the day for the reminder, one of REMINDER_HOURS. */
+  reminderHour: number;
 }
 
 export const defaultSettings: Settings = {
@@ -30,6 +36,8 @@ export const defaultSettings: Settings = {
   calmMotion: false,
   haptics: true,
   highContrast: false,
+  reminder: false,
+  reminderHour: DEFAULT_REMINDER_HOUR,
 };
 
 export async function loadSettings(): Promise<Settings> {
@@ -46,6 +54,10 @@ export async function loadSettings(): Promise<Settings> {
       haptics: typeof parsed.haptics === 'boolean' ? parsed.haptics : defaultSettings.haptics,
       highContrast:
         typeof parsed.highContrast === 'boolean' ? parsed.highContrast : defaultSettings.highContrast,
+      reminder: typeof parsed.reminder === 'boolean' ? parsed.reminder : defaultSettings.reminder,
+      reminderHour: (REMINDER_HOURS as readonly number[]).includes(parsed.reminderHour ?? -1)
+        ? (parsed.reminderHour as number)
+        : defaultSettings.reminderHour,
     };
   } catch {
     return defaultSettings;
